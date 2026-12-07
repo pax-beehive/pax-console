@@ -1604,13 +1604,15 @@ workbench badge 显示 `paxd offline`，不修改底层执行状态。历史 `un
 E2EE workbench 同样以该服务端状态为准，本地解密流只能覆盖自己拥有的 turn，刷新后
 不能用本地初始化的 idle 覆盖服务端 running 或 unknown。
 
-`/conversation` SSE 的可恢复 transport error 不等于 turn error：当前 workbench
-保持 `running` 展示，并立即启用 Session `/events` observer 接管，即使 running
+Manager 接纳 prompt 后独立执行 ACP 并持久化结束记录。workbench 在收到
+`turn_started` 前切走时，发送请求继续等待确认，确认后就关闭本地 SSE reader。
+被拒绝的 prompt 仍留在草稿里。可恢复的 `/conversation` SSE 断流（包括未收到
+终态事件就关闭连接）会让当前 workbench 保持 `running` 展示，并立即启用 Session `/events` observer 接管，即使 running
 snapshot 尚未到达。observer 建连成功后清除连接提示；收到 `turn_done` 或
 `no_running_turn` 后把本地展示落为 `done`，并对 history 启动有上限的指数退避
 refetch。history 出现对应 turn 的 durable `turn_done` 后立即停止；如果 runtime
-turn id 不可用，则等待相对交接前快照新增的 completion marker。只有 conversation
-明确返回的业务 error envelope 才是 terminal `error`。
+turn id 不可用，则等待相对交接前快照新增的 completion marker。遇到当前会话已有
+运行中的 turn 或审批响应已发送的冲突时，workbench 直接接回 `/events`，避免重复 POST。
 
 罕见的假活跃状态通过 workbench overflow 菜单执行 compare-and-reset：前端把只读的
 `runtime_turn_instance_id` POST 到
@@ -1783,7 +1785,8 @@ session，并以返回的 `node_id`、`agent_id` 作为 queue 和 observer 请�
 （running 或 waiting approval）；idle session 直接返回 `no_running_turn`，不重放历史。
 重连必须传回同一个 `turn_id` 和已提交的 `head_seq`（参数名为 `after_seq`）。
 旧的 `after_message_id` 明确返回 400，不再静默忽略；超过目标 turn head 的 cursor
-返回 409。任何参数都不能把范围扩大到其他 turn。
+返回 409。前端立即移除 `after_seq`，保留原 `turn_id` 重连并重放完整快照。
+无游标的请求仍返回 409 时，才显示错误。
 
 协议为 `turn_start` → 完整 turn 的 `history_item` → `head`，然后继续发送消息最新版本。
 消息按 `message_id` 替换；`history_remove` 删除被 display projection 替代的记录。

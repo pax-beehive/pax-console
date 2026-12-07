@@ -61,6 +61,29 @@ type InitializeSessionOptions = Omit<
   "attachmentIds" | "attachments" | "onAccepted" | "searchAccess"
 >;
 
+const sessionTurnAlreadyActive = "session already has an active turn";
+const approvalResponseAlreadySent = "approval response already sent";
+
+function isConversationConflict(error: Error, message: string) {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    (error.message === message ||
+      error.message === `Agent connection failed. ${message}`)
+  );
+}
+
+function conversationEnvelopeError(
+  envelope: Extract<ConversationRunEnvelope, { type: "error" }>,
+) {
+  if (typeof envelope.status_code === "number") {
+    return new ApiError(envelope.message, envelope.status_code, envelope);
+  }
+  const error = new Error(envelope.message);
+  error.name = "ConversationRunError";
+  return error;
+}
+
 export function useConversationRun({
   agentId,
   nodeId,
@@ -71,6 +94,8 @@ export function useConversationRun({
   userId,
 }: UseConversationRunOptions) {
   const abortRef = useRef<AbortController | null>(null);
+  const unmountedRef = useRef(false);
+  const unacknowledgedPromptRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef(sessionId);
   const activeTurnIdRef = useRef<string | undefined>(undefined);
   const [activeTurnId, setActiveTurnId] = useState<string>();
@@ -88,8 +113,12 @@ export function useConversationRun({
   } = useBufferedSessionEvents();
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
-      abortRef.current?.abort();
+      unmountedRef.current = true;
+      if (abortRef.current !== unacknowledgedPromptRef.current) {
+        abortRef.current?.abort();
+      }
     };
   }, []);
 
@@ -103,6 +132,14 @@ export function useConversationRun({
     }
     completedTurnKeysRef.current.add(turnKey);
     setCompletedTurnVersion((current) => current + 1);
+  }, []);
+
+  const observeExistingTurn = useCallback((error: Error | null = null) => {
+    activeTurnIdRef.current = undefined;
+    acceptedAtRef.current = undefined;
+    setActiveTurnId(undefined);
+    setError(error);
+    setTransportInterrupted(true);
   }, []);
 
   const sendMessage = useCallback(
@@ -122,6 +159,7 @@ export function useConversationRun({
       abortRef.current?.abort();
       const abortController = new AbortController();
       abortRef.current = abortController;
+      unacknowledgedPromptRef.current = abortController;
       const promptSessionId = sessionIdRef.current;
       const optimisticSessionId = promptSessionId ?? "pending-session";
       const startedAt = Date.now();
@@ -182,7 +220,17 @@ export function useConversationRun({
             if (abortController.signal.aborted) return;
             if (envelope.type === "turn_started" && !accepted) {
               accepted = true;
+              unacknowledgedPromptRef.current = null;
+              sessionIdRef.current = envelope.session_id;
               options?.onAccepted?.();
+            }
+            if (unmountedRef.current) {
+              // Finish sending even if the workbench disappears before Manager
+              // acknowledges the prompt. After acceptance, only detach the reader.
+              if (accepted) abortController.abort();
+              if (envelope.type === "error")
+                throw conversationEnvelopeError(envelope);
+              return;
             }
             const envelopeError = handleConversationEnvelope(envelope, {
               onSession: (nextSessionId) => {
@@ -221,34 +269,50 @@ export function useConversationRun({
           userId,
         });
 
-        if (abortController.signal.aborted)
-          return { sessionId: sessionIdRef.current };
+        if (abortController.signal.aborted || unmountedRef.current)
+          return { sessionId: sessionIdRef.current, accepted };
         flushEvents();
         setStatus((current) =>
           current === "waiting_approval" || current === "error"
             ? current
             : "done",
         );
-        return { sessionId: sessionIdRef.current };
+        return { sessionId: sessionIdRef.current, accepted };
       } catch (caught) {
         if (abortController.signal.aborted) {
-          return { sessionId: sessionIdRef.current };
+          return { sessionId: sessionIdRef.current, accepted };
         }
 
         const nextError =
           caught instanceof Error ? caught : new Error(String(caught));
+        if (unmountedRef.current) throw nextError;
+        const activeTurnConflict =
+          !accepted &&
+          isConversationConflict(nextError, sessionTurnAlreadyActive);
         if (
           sessionIdRef.current &&
-          isConversationObserverRecoverableError(nextError)
+          (activeTurnConflict ||
+            isConversationObserverRecoverableError(nextError))
         ) {
-          setError(nextError);
-          setTransportInterrupted(true);
-          return { sessionId: sessionIdRef.current };
+          if (!accepted) {
+            updateEvents((current) =>
+              current.filter((event) => event.turnId !== optimisticTurnId),
+            );
+            flushEvents();
+            observeExistingTurn(activeTurnConflict ? null : nextError);
+          } else {
+            setError(nextError);
+            setTransportInterrupted(true);
+          }
+          return { sessionId: sessionIdRef.current, accepted };
         }
         setError(nextError);
         setStatus("error");
         throw nextError;
       } finally {
+        if (unacknowledgedPromptRef.current === abortController) {
+          unacknowledgedPromptRef.current = null;
+        }
         if (abortRef.current === abortController) {
           abortRef.current = null;
         }
@@ -259,6 +323,7 @@ export function useConversationRun({
       appendEvents,
       flushEvents,
       nodeId,
+      observeExistingTurn,
       onSession,
       onTurnEnd,
       markTurnCompleted,
@@ -372,6 +437,13 @@ export function useConversationRun({
           nodeId,
           onEnvelope: (envelope) => {
             if (abortController.signal.aborted) return;
+            if (
+              envelope.type === "error" &&
+              envelope.status_code === 409 &&
+              envelope.message === approvalResponseAlreadySent
+            ) {
+              throw conversationEnvelopeError(envelope);
+            }
             const envelopeError = handleConversationEnvelope(envelope, {
               onSession: (nextSessionId) => {
                 sessionIdRef.current = nextSessionId;
@@ -419,6 +491,13 @@ export function useConversationRun({
 
         const nextError =
           caught instanceof Error ? caught : new Error(String(caught));
+        if (
+          isConversationConflict(nextError, approvalResponseAlreadySent) ||
+          isConversationConflict(nextError, sessionTurnAlreadyActive)
+        ) {
+          observeExistingTurn();
+          return { sessionId: currentSessionId };
+        }
         if (isConversationObserverRecoverableError(nextError)) {
           setError(nextError);
           setTransportInterrupted(true);
@@ -438,6 +517,7 @@ export function useConversationRun({
       appendEvents,
       flushEvents,
       nodeId,
+      observeExistingTurn,
       onSession,
       onTurnEnd,
       markTurnCompleted,
@@ -660,13 +740,7 @@ export function handleConversationEnvelope(
     if (envelope.session_id) {
       onSession(envelope.session_id);
     }
-    const nextError =
-      typeof envelope.status_code === "number"
-        ? new ApiError(envelope.message, envelope.status_code, envelope)
-        : new Error(envelope.message);
-    if (!(nextError instanceof ApiError)) {
-      nextError.name = "ConversationRunError";
-    }
+    const nextError = conversationEnvelopeError(envelope);
     setError(nextError);
     appendConversationEvents({ appendEvents, setEvents }, [
       {

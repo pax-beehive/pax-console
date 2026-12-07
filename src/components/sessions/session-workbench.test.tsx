@@ -40,11 +40,14 @@ const fixtures = vi.hoisted(() => ({
     transport: "manager",
   } as AgentSession,
   localStatus: "idle" as ConversationRunStatus,
+  transportInterrupted: false,
   conversationError: null as Error | null,
   observerError: null as Error | null,
   agentType: "claude-code",
   encryptedStatus: "idle" as ConversationRunStatus,
-  sendMessage: vi.fn().mockResolvedValue({ sessionId: "sess_1" }),
+  sendMessage: vi
+    .fn()
+    .mockResolvedValue({ sessionId: "sess_1", accepted: true }),
   sendEncryptedMessage: vi.fn().mockResolvedValue(undefined),
   queueTurn: vi.fn().mockResolvedValue(undefined),
   steerTurn: vi.fn().mockResolvedValue(undefined),
@@ -138,6 +141,7 @@ vi.mock("@/features/runtime/use-conversation-run", () => ({
     status: fixtures.localStatus,
     error: fixtures.conversationError,
     events: fixtures.conversationEvents,
+    transportInterrupted: fixtures.transportInterrupted,
     sendMessage: fixtures.sendMessage,
     completedTurnVersion: 0,
   }),
@@ -234,7 +238,10 @@ beforeEach(() => {
   fixtures.keyLoading = false;
   fixtures.rootKeyAvailable = true;
   fixtures.preparePhone = null;
-  fixtures.sendMessage.mockReset().mockResolvedValue({ sessionId: "sess_1" });
+  fixtures.transportInterrupted = false;
+  fixtures.sendMessage
+    .mockReset()
+    .mockResolvedValue({ sessionId: "sess_1", accepted: true });
   fixtures.sendEncryptedMessage.mockReset().mockResolvedValue(undefined);
   fixtures.createAttachment
     .mockReset()
@@ -1445,6 +1452,43 @@ describe("Search message navigation in the session workbench", () => {
 });
 
 describe("SessionWorkbench composer status", () => {
+  it("restores a rejected prompt and discovers the running turn via the observer", async () => {
+    fixtures.session = { ...fixtures.session, runtime_status: "idle" };
+    fixtures.conversationEvents = [
+      {
+        type: "turn_done",
+        id: "old",
+        sessionId: "sess_1",
+        turnId: "previous",
+        createdAt: "",
+      },
+    ];
+    fixtures.sendMessage.mockResolvedValueOnce({
+      sessionId: "sess_1",
+      accepted: false,
+    });
+    const { rerender } = render(workbench());
+    fireEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+
+    await waitFor(() =>
+      expect(useConsoleStore.getState().composerDrafts.sess_1).toBe(
+        "next prompt",
+      ),
+    );
+
+    fixtures.transportInterrupted = true;
+    fixtures.localStatus = "streaming";
+    rerender(workbench());
+    expect(fixtures.observe).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        sessionId: "sess_1",
+        turnId: undefined,
+      }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("consumes search preauthorization after acceptance instead of applying it to the next turn", async () => {
     fixtures.session = { ...fixtures.session, runtime_status: "idle" };
     const access = {

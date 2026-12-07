@@ -1363,16 +1363,21 @@ E2EE workbenches follow the same canonical
 status rule; their local decrypted stream may optimistically overlay an owned
 turn but must never replace a server-reported active or unknown state with idle.
 
-A recoverable `/conversation` SSE transport failure does not terminate the
-turn or change its badge to `error`. The current workbench keeps the run
+After Manager admits a prompt, it owns ACP execution and durable completion
+independently of the `/conversation` SSE reader. If the workbench unmounts
+before `turn_started`, the submission waits for acknowledgement before
+detaching its reader. A rejected submission leaves its draft available.
+A recoverable `/conversation` SSE transport failure, including EOF before a
+terminal envelope, keeps the run
 displayed as `running` and immediately hands ownership to the session `/events`
 observer, even if the canonical running snapshot has not arrived yet. A
 successful observer connection clears the transport notice; observer
 `turn_done` or `no_running_turn` completes the local display and starts a
 whole-turn history calibration. Every page must be read and the result must
 contain that turn's `turn_done` marker before committing; failures are retried
-on subsequent metadata polls without discarding the displayed transcript. Only an explicit conversation business-error envelope is a
-terminal run error.
+on subsequent metadata polls without discarding the displayed transcript.
+A same-session active-turn conflict or already-sent approval response attaches
+to `/events` without repeating the POST.
 
 For a rare false-alive projection, the workbench overflow menu calls:
 
@@ -1546,7 +1551,8 @@ The stream starts with `turn_start`, replays the complete durable turn as
 message versions by `message_id`; `history_remove` removes superseded display
 rows. `session_seq` orders rows but does not change when text grows, so reconnect
 must refresh the prefix even when a watermark is supplied. A cursor ahead of
-the target turn is rejected; no cursor can expand replay to other turns.
+the target turn returns 409. The browser immediately retries that same turn
+with no cursor. A second 409 on the cursor-free request surfaces as an error.
 
 Manager currently checks the durable turn every 500 ms and sends changed
 versions. The browser also polls session metadata every five seconds while visible and

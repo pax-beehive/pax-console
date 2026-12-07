@@ -1123,15 +1123,19 @@ export function SessionWorkbench({
   const markConversationObserverConnected =
     conversationRun.markObserverConnected;
   const conversationTransportInterrupted = conversationRun.transportInterrupted;
+  const interruptedTurnId = conversationRun.activeTurnId?.startsWith(
+    "pending-turn:",
+  )
+    ? undefined
+    : conversationRun.activeTurnId;
   const retryTerminalHistoryHandoff = historySync.calibrate;
   const handleNoRunningTurn = useCallback(() => {
-    const interruptedTurnId = latestRuntimeTurnId(conversationRun.events);
     finishConversationRunFromObserver(interruptedTurnId ?? observedTurnId);
     suppressObservedTurn();
     refreshActiveSessionRuntime();
     retryTerminalHistoryHandoff(interruptedTurnId);
   }, [
-    conversationRun.events,
+    interruptedTurnId,
     observedTurnId,
     suppressObservedTurn,
     finishConversationRunFromObserver,
@@ -1171,9 +1175,7 @@ export function SessionWorkbench({
       !usesEncryptedTransport &&
       (shouldObserveSessionTurn || shouldFollowQueuedTurn),
     turnId: conversationRun.transportInterrupted
-      ? latestRuntimeTurnId(conversationRun.events)?.startsWith("pending-turn:")
-        ? undefined
-        : latestRuntimeTurnId(conversationRun.events)
+      ? interruptedTurnId
       : activeSessionReportedRunning
         ? observedTurnId
         : undefined,
@@ -2229,7 +2231,7 @@ export function SessionWorkbench({
           });
         }
         if (messageTarget) backToLatest();
-        await sendConversationMessage(content, {
+        const result = await sendConversationMessage(content, {
           searchAccess,
           ...(isNewSession
             ? {
@@ -2251,7 +2253,7 @@ export function SessionWorkbench({
             onAccepted?.();
           },
         });
-        return true;
+        return result.accepted;
       } catch (caught) {
         if (isNewSession) {
           setPendingSessionPaxConfig(null);
