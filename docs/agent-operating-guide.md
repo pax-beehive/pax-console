@@ -3519,3 +3519,8 @@ The connected-agent “Start a conversation” link opens `/?agentId=...`.
 Home initializes its composer agent selection from this parameter and retains
 the normal session rail. If the agent is unavailable in the inventory, Home
 uses its existing default-agent fallback.
+
+Desktop Home session-list collapse uses `useConsoleStore().sessionRailCollapsed`,
+independent of global navigation `sidebarCollapsed`. The rail uses an explicit
+width in a flex layout; collapsing it frees the chat width and leaves an expand
+button in the chat pane. Mobile continues to use its existing drawer controls.

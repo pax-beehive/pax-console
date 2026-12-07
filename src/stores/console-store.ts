@@ -7,6 +7,7 @@ type ConsoleStore = {
   activeAgentId?: string;
   activeSessionId?: string;
   sidebarCollapsed: boolean;
+  sessionRailCollapsed: boolean;
   sidebarExpandedGroups: Record<string, boolean>;
   contextDrawerOpen: boolean;
   composerDrafts: Record<string, string>;
@@ -15,6 +16,7 @@ type ConsoleStore = {
   setActiveAgent: (agentId: string) => void;
   setActiveSession: (sessionId: string) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
+  setSessionRailCollapsed: (collapsed: boolean) => void;
   toggleSidebarGroup: (group: string) => void;
   setContextDrawerOpen: (open: boolean) => void;
   setComposerDraft: (sessionId: string, value: string) => void;
@@ -26,6 +28,7 @@ type ConsoleStore = {
 // nodes, agents, sessions, or messages in this store.
 export const useConsoleStore = create<ConsoleStore>((set) => ({
   sidebarCollapsed: false,
+  sessionRailCollapsed: false,
   sidebarExpandedGroups: {},
   contextDrawerOpen: false,
   composerDrafts: {},
@@ -34,6 +37,8 @@ export const useConsoleStore = create<ConsoleStore>((set) => ({
   setActiveAgent: (activeAgentId) => set({ activeAgentId }),
   setActiveSession: (activeSessionId) => set({ activeSessionId }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+  setSessionRailCollapsed: (sessionRailCollapsed) =>
+    set({ sessionRailCollapsed }),
   toggleSidebarGroup: (group) =>
     set((state) => ({
       sidebarExpandedGroups: {

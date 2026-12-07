@@ -208,7 +208,11 @@ vi.mock("@/features/api/resources", async (importOriginal) => {
 
 beforeEach(() => {
   mocks.loadRootKey.mockReset().mockResolvedValue(new Uint8Array(32));
-  useConsoleStore.setState({ composerDrafts: {} });
+  useConsoleStore.setState({
+    composerDrafts: {},
+    sessionRailCollapsed: false,
+    sidebarCollapsed: false,
+  });
   localStorageValues.clear();
   window.history.replaceState(null, "", "/");
   mocks.completeUserAttachment.mockReset();
@@ -448,6 +452,26 @@ describe("FleetOverview hosted sandbox", () => {
 });
 
 describe("FleetOverview session rail", () => {
+  it("collapses and reopens the session rail independently of navigation", async () => {
+    const user = userEvent.setup();
+    renderOverview();
+    const rail = screen.getByRole("region", { name: "Session list" });
+
+    await user.click(
+      screen.getByRole("button", { name: "Collapse session list" }),
+    );
+    expect(rail).toHaveClass("lg:hidden");
+    expect(useConsoleStore.getState().sidebarCollapsed).toBe(false);
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand session list" }),
+    );
+    expect(rail).not.toHaveClass("lg:hidden");
+    expect(
+      screen.getByRole("button", { name: "Collapse session list" }),
+    ).toBeInTheDocument();
+  });
+
   it("selects the connected agent when onboarding returns to Home", async () => {
     window.history.replaceState(null, "", "/?agentId=agent_2");
     mocks.listAgents.mockResolvedValue({
@@ -1635,9 +1659,7 @@ describe("FleetOverview session rail", () => {
     );
     await openPath();
     expect(screen.getByRole("textbox", { name: "Workspace" })).toHaveValue("");
-    expect(
-      screen.getByRole("button", { name: "Start session" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start session" })).toBeEnabled();
     await userEvent.type(
       screen.getByRole("textbox", { name: "Workspace" }),
       "~/new-project",
@@ -1733,9 +1755,7 @@ describe("FleetOverview session rail", () => {
     expect(
       screen.getByRole("button", { name: "Choose workspace" }),
     ).toHaveTextContent("/tmp");
-    expect(
-      screen.getByRole("button", { name: "Start session" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start session" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Second agent" }));
     await userEvent.click(screen.getByRole("button", { name: "Pi agent" }));
     expect(
@@ -1795,9 +1815,7 @@ describe("FleetOverview session rail", () => {
       await screen.findByRole("combobox", { name: "Project" }),
       "project_1",
     );
-    expect(
-      screen.getByRole("button", { name: "Start session" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start session" })).toBeEnabled();
     await userEvent.click(
       screen.getByRole("button", { name: "Choose workspace" }),
     );
