@@ -84,6 +84,124 @@ describe("useConversationRun lifecycle", () => {
     mocks.streamConversationRun.mockReset();
   });
 
+  it("keeps a submitted prompt alive through acceptance after leaving the session", async () => {
+    let streamOptions!: Parameters<
+      typeof import("./conversation-run").streamConversationRun
+    >[0];
+    mocks.streamConversationRun.mockImplementationOnce(async (options) => {
+      streamOptions = options;
+      await new Promise<void>((_, reject) => {
+        options.signal.addEventListener("abort", () =>
+          reject(new Error("aborted")),
+        );
+      });
+    });
+    const onAccepted = vi.fn();
+    const onSession = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useConversationRun({
+        agentId: "agent_1",
+        nodeId: "node_1",
+        onSession,
+        userId: "user_1",
+      }),
+    );
+    let sending!: ReturnType<typeof result.current.sendMessage>;
+    act(() => {
+      sending = result.current.sendMessage("keep working", { onAccepted });
+    });
+    unmount();
+    expect(streamOptions.signal?.aborted).toBe(false);
+
+    const session = {
+      node_id: "node_1",
+      agent_id: "agent_1",
+      session_id: "sess_1",
+    };
+    streamOptions.onEnvelope({ type: "session", ...session });
+    streamOptions.onEnvelope({
+      type: "turn_started",
+      ...session,
+      turn_id: "turn_1",
+    });
+
+    await expect(sending).resolves.toEqual({
+      sessionId: "sess_1",
+      accepted: true,
+    });
+    expect(streamOptions.signal?.aborted).toBe(true);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+    expect(onSession).not.toHaveBeenCalled();
+    expect(mocks.streamConversationRun).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "session already has an active turn",
+    "Agent connection failed. session already has an active turn",
+  ])(
+    "observes the existing turn for %s and leaves the new prompt unaccepted",
+    async (message) => {
+      mocks.streamConversationRun.mockRejectedValueOnce(
+        new ApiError(message, 409, null),
+      );
+      const onAccepted = vi.fn();
+      const { result } = renderHook(() =>
+        useConversationRun({
+          agentId: "agent_1",
+          nodeId: "node_1",
+          sessionId: "sess_1",
+          userId: "user_1",
+        }),
+      );
+
+      await act(async () => {
+        await expect(
+          result.current.sendMessage("still a draft", { onAccepted }),
+        ).resolves.toEqual({ sessionId: "sess_1", accepted: false });
+      });
+
+      expect(onAccepted).not.toHaveBeenCalled();
+      expect(result.current.error).toBeNull();
+      expect(result.current.transportInterrupted).toBe(true);
+      expect(result.current.activeTurnId).toBeUndefined();
+      expect(result.current.events).toEqual([]);
+      expect(mocks.streamConversationRun).toHaveBeenCalledTimes(1);
+
+      act(() => result.current.finishObservedTurn("turn_already_running"));
+      expect(result.current.status).toBe("done");
+      expect(result.current.activeTurnId).toBe("turn_already_running");
+    },
+  );
+
+  it("observes a resumed turn when the approval response was already sent", async () => {
+    mocks.streamConversationRun.mockImplementationOnce(async (options) => {
+      options.onEnvelope({
+        type: "error",
+        session_id: "sess_1",
+        status_code: 409,
+        message: "approval response already sent",
+      });
+    });
+    const { result } = renderHook(() =>
+      useConversationRun({
+        agentId: "agent_1",
+        nodeId: "node_1",
+        sessionId: "sess_1",
+        userId: "user_1",
+      }),
+    );
+
+    await act(async () => {
+      await result.current.resumePermission("approval_1");
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.status).toBe("streaming");
+    expect(result.current.events).toEqual([]);
+    expect(result.current.transportInterrupted).toBe(true);
+    expect(mocks.streamConversationRun).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["streaming", "waiting_approval"] as const)(
     "reconciles stale %s from a fresh idle read even when polling missed running",
     async (localStatus) => {
@@ -343,10 +461,13 @@ describe("useConversationRun lifecycle", () => {
     expect(result.current.transportInterrupted).toBe(true);
     expect(result.current.error).toBeNull();
 
-    act(() => result.current.finishObservedTurn());
+    act(() =>
+      result.current.finishObservedTurn("turn_recovered_from_observer"),
+    );
 
     expect(result.current.status).toBe("done");
     expect(result.current.transportInterrupted).toBe(false);
+    expect(result.current.activeTurnId).toBe("turn_recovered_from_observer");
   });
 
   it("initializes an empty session without creating optimistic turn events", async () => {

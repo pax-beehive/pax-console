@@ -372,6 +372,11 @@ export async function streamSessionObserverWithReconnect({
       }
       const error =
         caught instanceof Error ? caught : new Error(String(caught));
+      if (error instanceof ApiError && error.status === 409 && afterSeq) {
+        // The Manager rejected an ahead-of-head cursor. Replay the same turn.
+        afterSeq = undefined;
+        continue;
+      }
       if (
         !isRetriableSessionObserverError(error) ||
         attempt >= maxReconnectAttempts

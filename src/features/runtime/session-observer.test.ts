@@ -155,6 +155,73 @@ describe("streamSessionObserver", () => {
     );
   });
 
+  it("replays the pinned turn when a reconnect cursor is ahead of the server", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          streamFromChunks([
+            'data: {"type":"turn_start","session_id":"sess_1","turn_id":"turn_1"}\n\n',
+            'data: {"type":"head","session_id":"sess_1","turn_id":"turn_1","head_seq":7}\n\n',
+          ]),
+        ),
+      )
+      .mockResolvedValueOnce(observerCursorConflict())
+      .mockResolvedValueOnce(
+        new Response(
+          streamFromChunks([
+            'data: {"type":"turn_start","session_id":"sess_1","turn_id":"turn_1"}\n\n',
+            'data: {"type":"head","session_id":"sess_1","turn_id":"turn_1","head_seq":5}\n\n',
+            'data: {"type":"turn_done","session_id":"sess_1","turn_id":"turn_1"}\n\n',
+          ]),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onEnvelope = vi.fn();
+
+    await streamSessionObserverWithReconnect({
+      agentId: "agent_1",
+      turnId: "turn_1",
+      maxReconnectAttempts: 1,
+      onEnvelope,
+      reconnectDelayMs: 0,
+      sessionId: "sess_1",
+      userId: "self",
+    });
+
+    expect(
+      fetchMock.mock.calls.map(
+        ([url]) => new URL(url, "https://example.test").search,
+      ),
+    ).toEqual([
+      "?turn_id=turn_1",
+      "?turn_id=turn_1&after_seq=7",
+      "?turn_id=turn_1",
+    ]);
+    expect(onEnvelope).toHaveBeenLastCalledWith({
+      type: "turn_done",
+      session_id: "sess_1",
+      turn_id: "turn_1",
+    });
+  });
+
+  it("surfaces a conflict that persists without a cursor", async () => {
+    const fetchMock = vi.fn(async () => observerCursorConflict());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      streamSessionObserverWithReconnect({
+        afterSeq: 7,
+        agentId: "agent_1",
+        turnId: "turn_1",
+        onEnvelope: vi.fn(),
+        sessionId: "sess_1",
+        userId: "self",
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("gets session events with an turn scope and sequence watermark", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
@@ -334,6 +401,13 @@ describe("streamSessionObserver", () => {
     );
   });
 });
+
+function observerCursorConflict() {
+  return Response.json(
+    { code: 409, message: "cursor is ahead of the target turn" },
+    { status: 409 },
+  );
+}
 
 function streamFromChunks(chunks: string[]) {
   const encoder = new TextEncoder();
