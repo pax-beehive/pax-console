@@ -53,6 +53,8 @@ import {
   Menu,
   MessageSquare,
   Paperclip,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Radio,
   ShieldCheck,
@@ -230,6 +232,12 @@ const kindIcon: Record<WorkItemKind, React.ReactNode> = {
 
 export function FleetOverview({ user }: FleetOverviewProps) {
   const { t } = useI18n();
+  const sessionRailCollapsed = useConsoleStore(
+    (state) => state.sessionRailCollapsed,
+  );
+  const setSessionRailCollapsed = useConsoleStore(
+    (state) => state.setSessionRailCollapsed,
+  );
   const queryClient = useQueryClient();
   const previewAsUser = useConsoleStore((state) => state.previewAsUser);
   const showAdminFeatures = canSeeAdminFeatures(user, previewAsUser);
@@ -974,7 +982,7 @@ export function FleetOverview({ user }: FleetOverviewProps) {
     <ConsoleLayout user={user}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
         {apiError && <ApiState error={apiError} />}
-        <main className="relative grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
           {mobilePaneOpen && mobileRailOpen && (
             <button
               aria-label={t("Close Home sidebar")}
@@ -984,8 +992,11 @@ export function FleetOverview({ user }: FleetOverviewProps) {
             />
           )}
           <section
+            aria-label={t("Session list")}
+            id="home-session-list"
             className={cn(
-              "min-h-0 flex-col overflow-hidden border-b border-hairline bg-surface-1 lg:static lg:z-auto lg:flex lg:w-auto lg:border-b-0 lg:border-r lg:shadow-none",
+              "min-h-0 flex-1 flex-col overflow-hidden border-b border-hairline bg-surface-1 lg:static lg:z-auto lg:w-[clamp(280px,28vw,360px)] lg:flex-none lg:border-b-0 lg:border-r lg:shadow-none",
+              sessionRailCollapsed ? "lg:hidden" : "lg:flex",
               mobilePaneOpen
                 ? mobileRailOpen
                   ? "absolute inset-y-0 left-0 z-30 flex w-[min(82vw,320px)] shadow-2xl shadow-black/50"
@@ -1032,6 +1043,17 @@ export function FleetOverview({ user }: FleetOverviewProps) {
                     size="icon"
                     variant="ghost"
                     type="button"
+                  />
+                  <Button
+                    aria-label={t("Collapse session list")}
+                    aria-controls="home-session-list"
+                    aria-expanded={true}
+                    className="hidden lg:inline-flex"
+                    icon={<PanelLeftClose className="h-4 w-4" />}
+                    onClick={() => setSessionRailCollapsed(true)}
+                    size="icon"
+                    tooltip={t("Collapse session list")}
+                    variant="ghost"
                   />
                   <SessionFilterMenu
                     agentOptions={sessionAgentFilterOptions}
@@ -1089,13 +1111,27 @@ export function FleetOverview({ user }: FleetOverviewProps) {
             data-secure-mode={secureComposerActive}
             data-testid="home-composer-pane"
             className={cn(
-              "relative isolate min-h-0 min-w-0 flex-col overflow-hidden transition-[background,box-shadow] duration-500 ease-out",
+              "relative isolate min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[background,box-shadow] duration-500 ease-out",
               mobilePaneOpen ? "flex" : "hidden lg:flex",
               secureComposerActive
                 ? "bg-[radial-gradient(circle_at_50%_105%,rgba(16,185,129,0.075),transparent_48%),linear-gradient(180deg,rgba(16,185,129,0.025),transparent_36%)] shadow-[inset_0_-1px_0_rgba(52,211,153,0.08)]"
                 : "bg-canvas",
             )}
           >
+            {sessionRailCollapsed && (
+              <div className="hidden shrink-0 border-b border-hairline px-3 py-1 lg:flex">
+                <Button
+                  aria-label={t("Expand session list")}
+                  aria-controls="home-session-list"
+                  aria-expanded={false}
+                  icon={<PanelLeftOpen className="h-4 w-4" />}
+                  onClick={() => setSessionRailCollapsed(false)}
+                  size="icon"
+                  tooltip={t("Expand session list")}
+                  variant="ghost"
+                />
+              </div>
+            )}
             {secureComposerActive && <SecureModeActivation />}
             {activeSessionTargetPending ? (
               <section
